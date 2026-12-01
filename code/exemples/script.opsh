@@ -1,0 +1,35 @@
+#!/usr/bin/env opsh
+# Exemple de script opsh. Lancer avec :   ./opsh exemples/script.opsh Ali Sara
+# Montre : arguments ($1, $#), variables, if / else, for, while, $(...), pipe ->
+
+say "=== Script $0 lancé avec $# argument(s) ==="
+
+# --- if / else : la condition est vraie si son code de retour vaut 0 ---------
+if [ $# -eq 0 ]; then
+    say "Aucun argument."
+else
+    say "Premier argument : $1"
+fi
+
+# --- for sur une liste de mots ----------------------------------------------
+for nom in Ali Sara Youssef; do
+    say "Bonjour $nom"
+done
+
+# --- while avec un compteur ---------------------------------------------------
+i=1
+while [ $i -le 3 ]; do
+    say "tour $i"
+    i=$(expr $i + 1)
+done
+
+# --- substitution de commande + pipe -> ---------------------------------------
+newdir /tmp/opsh_demo
+for f in a b c; do
+    say "fichier $f" > /tmp/opsh_demo/$f.txt
+done
+nb=$(list /tmp/opsh_demo -> wc -l)
+say "Il y a $nb fichiers dans /tmp/opsh_demo"
+
+del -r /tmp/opsh_demo
+osinfo

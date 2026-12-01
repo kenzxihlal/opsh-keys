@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Rapport opsh</title>
+<style>
+  @page { size: A4; margin: 18mm 18mm 16mm 18mm; }
+  body { font-family: "Segoe UI", Calibri, Arial, sans-serif; font-size: 10.5pt; line-height: 1.42; color: #1a1a1a; }
+  h1 { font-size: 19pt; margin: 0 0 2px; }
+  .sous { color: #555; margin: 0 0 6px; }
+  h2 { font-size: 13pt; border-bottom: 1.5px solid #2b4a8b; color: #2b4a8b; padding-bottom: 2px; margin: 16px 0 6px; }
+  h3 { font-size: 11pt; margin: 10px 0 4px; }
+  p { margin: 4px 0 6px; text-align: justify; }
+  ul { margin: 3px 0 6px 0; padding-left: 20px; }
+  li { margin: 1px 0; }
+  code { font-family: Consolas, "Courier New", monospace; font-size: 9.5pt; background: #f1f3f7; padding: 0 3px; border-radius: 2px; }
+  pre { font-family: Consolas, monospace; font-size: 8.8pt; background: #f4f6fa; border-left: 3px solid #2b4a8b; padding: 6px 9px; margin: 6px 0; line-height: 1.3; white-space: pre-wrap; }
+  table { border-collapse: collapse; width: 100%; font-size: 9.5pt; margin: 6px 0; }
+  th, td { border: 1px solid #c8cdd8; padding: 3px 6px; text-align: left; vertical-align: top; }
+  th { background: #e8edf6; }
+  .entete { border-bottom: 2px solid #2b4a8b; padding-bottom: 8px; margin-bottom: 10px; }
+  .meta { font-size: 9.5pt; color: #333; }
+</style>
+</head>
+<body>
+
+<div class="entete">
+  <h1>opsh — Mini-shell en Python</h1>
+  <p class="sous">Projet semestriel · Systèmes d'Exploitation · UIR / ESIN · Projet 2 (Challenging)</p>
+  <p class="meta"><b>Groupe KEYS :</b> IHLAL, ELHADRI, KAMIL, ELKHADIMI &nbsp;·&nbsp; <b>Groupe de TP :</b> A
+  &nbsp;·&nbsp; <b>Encadrant :</b> Pr. Ilias Tougui &nbsp;·&nbsp; <b>Dépôt :</b> https://github.com/kenzxihlal/opsh-keys.git</p>
+</div>
+
+<h2>1. Objectif</h2>
+<p>Nous avons construit <b>opsh</b>, un interpréteur de commandes écrit en Python. Comme Bash, il lit une
+commande, la découpe, crée les processus nécessaires et les relie entre eux. Le sujet impose des
+<b>commandes renommées</b> (<code>go</code>, <code>path</code>, <code>say</code>, <code>list</code>,
+<code>show</code>…), un builtin <code>osinfo</code> et le pipe <code>-&gt;</code> à la place de <code>|</code>.
+Nous avons choisi de ne pas utiliser <code>subprocess</code>, qui cache le fonctionnement interne : opsh
+appelle directement <code>os.fork</code>, <code>os.execvp</code>, <code>os.waitpid</code>, <code>os.pipe</code>
+et <code>os.dup2</code>, qui correspondent aux appels système vus en cours.</p>
+
+<h2>2. Approche</h2>
+<p>Le code tient dans un fichier commenté, <code>code/opsh.py</code> (environ 800 lignes, uniquement la
+bibliothèque standard), découpé en 6 parties. Une ligne tapée suit ce chemin :</p>
+<pre>repl()                  affiche opsh&gt;, lit la ligne (readline : historique, Tab)
+ └ executer_texte()     analyser() : coupe sur ; et retour à la ligne → arbre if / for / while / cmd
+    └ executer_arbre()  condition vraie = code de retour 0
+       └ executer_commande()   decouper() : mots, guillemets, $VAR, $(...), opérateurs -&gt; &gt; &gt;&gt; &lt; 2&gt; &amp;
+          ├ X=valeur          → variable du shell
+          ├ builtin seul      → builtin_dans_shell()   (aucun fork)
+          └ sinon             → lancer() : pipe + fork + dup2 + execvp + waitpid</pre>
+
+<h3>2.1 Découpage d'une commande</h3>
+<p><code>decouper()</code> parcourt la commande caractère par caractère. Entre apostrophes, rien n'est
+interprété ; entre guillemets, <code>$VAR</code> et <code>$(...)</code> sont remplacés ; hors guillemets, le
+résultat est aussi découpé sur les espaces, et <code>*</code> est développé avec <code>glob</code>. Les
+opérateurs <code>-&gt;</code>, <code>&gt;</code>, <code>&gt;&gt;</code>, <code>&lt;</code>, <code>2&gt;</code> et
+<code>&amp;</code> sont rendus sous forme de tuples pour les distinguer des mots. Les alias de la table
+(<code>list→ls</code>, <code>show→cat</code>…) sont ensuite traduits par un simple dictionnaire.</p>
+
+<h3>2.2 Exécution : fork, pipe, dup2, exec, wait</h3>
+<p>Pour <i>N</i> commandes reliées par <code>-&gt;</code>, <code>lancer()</code> crée <i>N−1</i> tubes et
+forke <i>N</i> fils. Le fils <i>i</i> branche son entrée sur le tube <i>i−1</i> et sa sortie sur le tube
+<i>i</i> avec <code>dup2</code>, ferme tous les descripteurs de tubes, applique ses redirections
+(<code>os.open</code> + <code>dup2</code>), puis appelle <code>execvp</code>, qui remplace son programme. Le père
+ferme ses copies des tubes et fait <code>waitpid</code> sur chaque fils. Le code de retour sert pour
+<code>$?</code> (127 si la commande est introuvable, 128 + n° du signal si le processus a été tué).</p>
+
+<h3>2.3 Builtins</h3>
+<p><code>go</code> doit changer le dossier courant <b>du shell</b> : un <code>chdir()</code> fait dans un fils
+disparaîtrait avec lui. Les builtins (<code>go</code>, <code>quit</code>, <code>path</code>, <code>say</code>,
+<code>info</code>, <code>past</code>, <code>osinfo</code>, <code>export</code>) s'exécutent donc dans le
+processus du shell. Pour <code>say hello &gt; f.txt</code>, on sauvegarde les descripteurs 0, 1 et 2
+(<code>dup</code>), on redirige, puis on restaure. Dans un pipeline (<code>osinfo -&gt; wc -w</code>), le
+builtin tourne dans un fils forké.</p>
+
+<h3>2.4 Signaux, variables, substitution, scripts</h3>
+<ul>
+  <li><b>SIGINT</b> : pendant qu'il attend un fils, le shell ignore SIGINT ; le fils, lui, a remis le
+  comportement par défaut. Ctrl-C tue donc la commande mais pas opsh. Les processus lancés avec
+  <code>&amp;</code> ignorent SIGINT.</li>
+  <li><b>SIGCHLD</b> : le gestionnaire <code>sur_sigchld()</code> fait <code>waitpid(pid, WNOHANG)</code> sur les
+  processus lancés avec <code>&amp;</code>. Ils sont récupérés dès leur fin (pas de zombie) et annoncés avant le
+  prompt suivant.</li>
+  <li><b>Variables</b> : dictionnaire pour les variables du shell ; <code>export</code> les place dans
+  <code>os.environ</code>, hérité par les fils. Expansions : <code>$VAR</code>, <code>${VAR}</code>,
+  <code>$?</code>, <code>$!</code>, <code>$$</code>, <code>$#</code>, <code>$1</code>…</li>
+  <li><b>Substitution</b> <code>$(...)</code> et <code>`...`</code> : fork d'un fils dont la sortie est un tube ;
+  le père lit le tube jusqu'à la fin, puis fait <code>waitpid</code>.</li>
+  <li><b>Scripts</b> : <code>lire_bloc()</code> construit un arbre <code>if/else/fi</code>,
+  <code>while/do/done</code>, <code>for/in/do/done</code>, utilisé aussi en interactif (prompt
+  <code>&gt;</code> tant que le bloc n'est pas fermé). <code>~/.opshrc</code> est lu au démarrage, et
+  l'historique est sauvegardé dans <code>~/.opsh_history</code>.</li>
+</ul>
+
+<h2>3. Difficultés rencontrées</h2>
+<table>
+<tr><th style="width:32%">Difficulté</th><th>Explication et démarche adoptée</th></tr>
+<tr><td>Appropriation d'un code généré avec IA</td>
+<td>Une grande partie du code ayant été produite avec l'aide d'une IA, le principal défi a été de lire, tester et comprendre le rôle de chaque bloc (découpage, exécution, variables, scripts) afin de maîtriser le fonctionnement réel du shell pour la soutenance.</td></tr>
+<tr><td>Travail sous WSL2 (Ubuntu) et VS Code</td>
+<td>Les appels système POSIX (<code>fork</code>, <code>pipe</code>, <code>dup2</code>, signaux) ne fonctionnent pas nativement sous Windows : le projet a dû être exécuté, testé et ouvert via WSL2 / Ubuntu.</td></tr>
+<tr><td>Gestion des tubes (<code>-&gt;</code>) et descripteurs</td>
+<td>Dans un pipeline, laisser un descripteur d'écriture ouvert empêche la commande suivante de détecter la fin de flux (EOF). La fermeture rigoureuse des descripteurs inutiles et l'usage de <code>dup2</code> sont essentiels.</td></tr>
+<tr><td>Signaux (<code>SIGINT</code>) et arrière-plan (<code>&amp;</code>)</td>
+<td>Il faut distinguer le comportement du shell et des processus fils (par exemple ignorer <code>SIGINT</code> dans le shell pendant l'attente pour que <code>Ctrl-C</code> n'interrompe que la commande en cours, et récupérer les processus en arrière-plan).</td></tr>
+<tr><td><code>go</code> (équivalent <code>cd</code>) dans le shell</td>
+<td>Changer de répertoire dans un processus fils n'affecte pas le processus parent : la commande <code>go</code> doit donc s'exécuter directement dans le processus du shell.</td></tr>
+</table>
+
+
+<h2>4. Résultats</h2>
+<p>Les 6 jalons obligatoires sont réalisés (le job control optionnel ne l'est pas). La démo du sujet
+fonctionne :</p>
+<pre>opsh&gt; list                 opsh&gt; say hello &gt; f.txt      opsh&gt; show f.txt -&gt; wc -l
+opsh&gt; go ..                opsh&gt; show f.txt             1
+opsh&gt; path                 hello                        opsh&gt; sleep 10 &amp;
+/home/etudiant                                          opsh&gt; ps
+opsh&gt; osinfo
+Systèmes d'Exploitation -- UIR/ESIN</pre>
+<p><b>32 tests automatiques</b> (<code>code/tests/test_opsh.sh</code>) couvrent les builtins, les alias, les
+redirections, les pipes, les variables, la substitution, l'arrière-plan et <code>if</code>/<code>for</code>/<code>while</code> :
+les 32 réussissent. Nous avons aussi vérifié dans un vrai terminal que Ctrl-C ne ferme pas opsh
+(<code>$?</code> = 130) et qu'aucun zombie ne reste après <code>sleep 2 &amp;</code>. Limites : pas de
+<code>&amp;&amp;</code>/<code>||</code>, pas de <code>elif</code>, pas de <code>fg</code>/<code>bg</code>.</p>
+
+<h2>5. Liens avec le cours</h2>
+<table>
+<tr><th style="width:24%">Notion du cours</th><th>Dans opsh</th></tr>
+<tr><td>Programme vs processus</td><td><code>list</code> est un programme ; chaque lancement crée un processus (PID visible avec <code>$!</code> et <code>ps</code>).</td></tr>
+<tr><td>fork / exec / wait</td><td><code>lancer()</code> : <code>os.fork</code>, <code>os.execvp</code>, <code>os.waitpid</code>.</td></tr>
+<tr><td>Zombie / orphelin</td><td><code>waitpid</code> et SIGCHLD évitent les zombies ; un processus laissé en fond après <code>quit</code> devient orphelin et est adopté par PID 1.</td></tr>
+<tr><td>Descripteurs 0/1/2</td><td><code>rediriger()</code> : <code>open</code> + <code>dup2</code>.</td></tr>
+<tr><td>Pipes (IPC)</td><td><code>os.pipe()</code> relie deux processus ; aussi utilisé pour <code>$(...)</code>.</td></tr>
+<tr><td>Signaux</td><td>SIGINT (Ctrl-C), SIGCHLD ; <code>SIG_IGN</code>, <code>SIG_DFL</code>, gestionnaire ; code 128+n.</td></tr>
+<tr><td>Mode utilisateur / noyau</td><td>Chaque <code>os.*</code> utilisé est un appel système : opsh (mode utilisateur) demande au noyau de créer et relier les processus. Visible avec <code>strace -f</code>.</td></tr>
+<tr><td>PATH / environnement</td><td><code>execvp</code> cherche dans <code>$PATH</code> (sinon code 127) ; <code>export</code> modifie l'environnement hérité par les fils.</td></tr>
+<tr><td>Scripts shell (CO3)</td><td><code>opsh script.opsh</code> : arguments <code>$1</code>, <code>if</code>, <code>for</code>, <code>while</code>, codes de retour.</td></tr>
+</table>
+
+<h2>6. Conclusion</h2>
+<p>Une commande aussi simple que <code>show f.txt -&gt; wc -l</code> demande au shell deux <code>fork</code>, un
+<code>pipe</code>, plusieurs <code>dup2</code> et <code>close</code>, deux <code>execvp</code> et deux
+<code>waitpid</code>. Ce projet nous a montré concrètement comment le noyau crée, relie et surveille les
+processus, et pourquoi certaines commandes comme <code>cd</code> doivent être intégrées au shell.</p>
+
+</body>
+</html>

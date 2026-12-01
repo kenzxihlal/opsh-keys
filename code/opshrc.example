@@ -1,0 +1,6 @@
+# ~/.opshrc — exécuté automatiquement au démarrage d'opsh (mode interactif)
+# Installation :  cp opshrc.example ~/.opshrc
+
+export EDITOR=nano
+COURS="Systèmes d'Exploitation"
+say "Bienvenue $USER dans opsh ($COURS)"

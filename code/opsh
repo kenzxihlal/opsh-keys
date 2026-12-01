@@ -1,0 +1,4 @@
+#!/bin/sh
+# Lanceur d'opsh : permet de taper simplement ./opsh (ou opsh s'il est dans le PATH).
+# "exec" remplace ce petit script par l'interpréteur Python (pas de processus en plus).
+exec python3 "$(dirname "$(readlink -f "$0")")/opsh.py" "$@"
